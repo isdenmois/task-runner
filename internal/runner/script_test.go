@@ -44,8 +44,40 @@ func TestExecutePackageScriptRunsMainInPackageDirStreamsAndPropagatesExit(t *tes
 	if want := packageDir + "\nout line\n"; stdout.String() != want {
 		t.Errorf("stdout = %q, want %q", stdout.String(), want)
 	}
-	if stderr.String() != "err line\n" {
-		t.Errorf("stderr = %q, want %q", stderr.String(), "err line\n")
+	wantStderr := "r: build: pwd\nprintf 'out line\\n'\nprintf 'err line\\n' >&2\nexit 7\nerr line\n"
+	if stderr.String() != wantStderr {
+		t.Errorf("stderr = %q, want %q", stderr.String(), wantStderr)
+	}
+}
+
+func TestExecutePackageScriptPrintsEachScriptBeforeRunning(t *testing.T) {
+	packageDir := t.TempDir()
+	writePackageJSONScripts(t, packageDir, map[string]string{
+		"prebuild":  "echo pre",
+		"build":     "echo main",
+		"postbuild": "echo post",
+	})
+	var stdout, stderr bytes.Buffer
+	ctx := RunContext{
+		Dir:    packageDir,
+		Env:    []string{"PATH=/usr/bin:/bin"},
+		Stdout: &stdout,
+		Stderr: &stderr,
+	}
+
+	exitCode, err := executePackageScript(ctx, packageDir, "build", []string{"hello world"})
+	if err != nil {
+		t.Fatalf("executePackageScript error: %v", err)
+	}
+	if exitCode != 0 {
+		t.Errorf("exitCode = %d, want 0", exitCode)
+	}
+	if want := "pre\nmain hello world\npost\n"; stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+	wantStderr := "r: prebuild: echo pre\nr: build: echo main 'hello world'\nr: postbuild: echo post\n"
+	if stderr.String() != wantStderr {
+		t.Errorf("stderr = %q, want %q", stderr.String(), wantStderr)
 	}
 }
 

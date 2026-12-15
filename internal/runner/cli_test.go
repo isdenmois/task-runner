@@ -509,9 +509,13 @@ func TestRunPackageScriptFromNestedSubdirRunsInManifestDir(t *testing.T) {
 	if stdout != manifestDir+"\n" {
 		t.Errorf("stdout = %q, want %q", stdout, manifestDir+"\n")
 	}
+	wantEcho := "r: test: pwd\n"
+	if !strings.HasPrefix(stderr, wantEcho) {
+		t.Errorf("stderr = %q, want script echo prefix %q", stderr, wantEcho)
+	}
 	finished := regexp.MustCompile(`^r: test finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
-	if !finished.MatchString(stderr) {
-		t.Errorf("stderr = %q, want single elapsed success line", stderr)
+	if rest := strings.TrimPrefix(stderr, wantEcho); !finished.MatchString(rest) {
+		t.Errorf("stderr after echo = %q, want single elapsed success line", rest)
 	}
 }
 
@@ -556,9 +560,13 @@ func TestRunPackageScriptForwardsArgsViaCLI(t *testing.T) {
 	if stdout != "hello world --flag it's\n" {
 		t.Errorf("stdout = %q, want %q", stdout, "hello world --flag it's\n")
 	}
+	wantEcho := "r: test: echo 'hello world' '--flag' 'it'\\''s'\n"
+	if !strings.HasPrefix(stderr, wantEcho) {
+		t.Errorf("stderr = %q, want script echo prefix %q", stderr, wantEcho)
+	}
 	finished := regexp.MustCompile(`^r: test finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
-	if !finished.MatchString(stderr) {
-		t.Errorf("stderr = %q, want elapsed success line", stderr)
+	if rest := strings.TrimPrefix(stderr, wantEcho); !finished.MatchString(rest) {
+		t.Errorf("stderr after echo = %q, want elapsed success line", rest)
 	}
 }
 
@@ -574,9 +582,23 @@ func TestRunPackageScriptHooksShareSingleElapsedLine(t *testing.T) {
 	if stdout != "pre\nmain\npost\n" {
 		t.Errorf("stdout = %q, want %q", stdout, "pre\nmain\npost\n")
 	}
-	finished := regexp.MustCompile(`^r: build finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
-	if !finished.MatchString(stderr) {
-		t.Errorf("stderr = %q, want exactly one elapsed line covering hooks", stderr)
+	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("stderr lines = %#v, want 3 script echoes and 1 elapsed line", lines)
+	}
+	wantEchoes := []string{
+		"r: prebuild: echo pre",
+		"r: build: echo main",
+		"r: postbuild: echo post",
+	}
+	for i, want := range wantEchoes {
+		if lines[i] != want {
+			t.Errorf("stderr line %d = %q, want %q", i, lines[i], want)
+		}
+	}
+	finished := regexp.MustCompile(`^r: build finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)$`)
+	if !finished.MatchString(lines[3]) {
+		t.Errorf("last stderr line = %q, want exactly one elapsed line covering hooks", lines[3])
 	}
 }
 
@@ -592,9 +614,13 @@ func TestRunPackageScriptFailureReturnsExitAndElapsedFailureLine(t *testing.T) {
 	if stdout != "pre\nmain\n" {
 		t.Errorf("stdout = %q, want pre and main only (%q)", stdout, "pre\nmain\n")
 	}
+	wantEcho := "r: prebuild: echo pre\nr: build: echo main; exit 7\n"
+	if !strings.HasPrefix(stderr, wantEcho) {
+		t.Errorf("stderr = %q, want script echoes for pre and main", stderr)
+	}
 	failed := regexp.MustCompile(`^r: build failed \(exit 7\) in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
-	if !failed.MatchString(stderr) {
-		t.Errorf("stderr = %q, want single elapsed failure line", stderr)
+	if rest := strings.TrimPrefix(stderr, wantEcho); !failed.MatchString(rest) {
+		t.Errorf("stderr after echo = %q, want single elapsed failure line", rest)
 	}
 }
 

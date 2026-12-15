@@ -35,6 +35,17 @@ func assertNoElapsedLine(t *testing.T, stderr string) {
 	}
 }
 
+func assertScriptEchoThenElapsed(t *testing.T, stderr, echo string, pattern *regexp.Regexp) {
+	t.Helper()
+	if !strings.HasPrefix(stderr, echo) {
+		t.Errorf("stderr = %q, want script echo prefix %q", stderr, echo)
+		return
+	}
+	if rest := strings.TrimPrefix(stderr, echo); !pattern.MatchString(rest) {
+		t.Errorf("stderr after echo = %q, want elapsed line", rest)
+	}
+}
+
 func TestTaskAliasRTAndRBRunResolvedTaskWithArgsAndCwd(t *testing.T) {
 	tests := []struct {
 		invoked string
@@ -151,9 +162,7 @@ func TestTaskAliasFailuresPropagateExitCodeAndElapsedLine(t *testing.T) {
 		if stdout != "b\n" {
 			t.Errorf("stdout = %q, want %q", stdout, "b\n")
 		}
-		if !aliasFailedPattern("rb", "build", 7).MatchString(stderr) {
-			t.Errorf("stderr = %q, want failed elapsed line for rb build exit 7", stderr)
-		}
+		assertScriptEchoThenElapsed(t, stderr, "rb: build: echo b; exit 7\n", aliasFailedPattern("rb", "build", 7))
 	})
 }
 
@@ -169,9 +178,7 @@ func TestTaskAliasRRSelection(t *testing.T) {
 		if stdout != "dev arg1 arg two\n" {
 			t.Errorf("stdout = %q, want dev script output with args", stdout)
 		}
-		if !aliasFinishedPattern("rr", "dev").MatchString(stderr) {
-			t.Errorf("stderr = %q, want elapsed line for rr dev", stderr)
-		}
+		assertScriptEchoThenElapsed(t, stderr, "rr: dev: echo dev 'arg1' 'arg two'\n", aliasFinishedPattern("rr", "dev"))
 	})
 
 	t.Run("package start and dev picks start", func(t *testing.T) {
@@ -185,9 +192,7 @@ func TestTaskAliasRRSelection(t *testing.T) {
 		if stdout != "start\n" {
 			t.Errorf("stdout = %q, want start script output", stdout)
 		}
-		if !aliasFinishedPattern("rr", "start").MatchString(stderr) {
-			t.Errorf("stderr = %q, want elapsed line for rr start", stderr)
-		}
+		assertScriptEchoThenElapsed(t, stderr, "rr: start: echo start\n", aliasFinishedPattern("rr", "start"))
 	})
 
 	t.Run("taskfile dev vs package start picks start", func(t *testing.T) {
@@ -210,9 +215,7 @@ func TestTaskAliasRRSelection(t *testing.T) {
 		if stdout != "package-start\n" {
 			t.Errorf("stdout = %q, want package start script output", stdout)
 		}
-		if !aliasFinishedPattern("rr", "start").MatchString(stderr) {
-			t.Errorf("stderr = %q, want elapsed line for rr start", stderr)
-		}
+		assertScriptEchoThenElapsed(t, stderr, "rr: start: echo package-start\n", aliasFinishedPattern("rr", "start"))
 		if _, err := os.Stat(logPath); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("task CLI executed (log stat err=%v), want package start chosen", err)
 		}

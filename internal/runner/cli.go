@@ -61,11 +61,12 @@ func Run(invoked string, args []string, cwd string, env []string, stdin io.Reade
 		return 1
 	}
 	ctx := RunContext{
-		Dir:    cwd,
-		Env:    env,
-		Stdin:  stdin,
-		Stdout: stdout,
-		Stderr: stderr,
+		Invoked: invoked,
+		Dir:     cwd,
+		Env:     env,
+		Stdin:   stdin,
+		Stdout:  stdout,
+		Stderr:  stderr,
 	}
 	if invoked != "r" {
 		switch invoked {
@@ -255,11 +256,12 @@ func runRunAlias(ctx RunContext, args []string) int {
 
 func executeTimedTask(ctx RunContext, invoked, dir string, task Task, args []string) int {
 	childCtx := RunContext{
-		Dir:    dir,
-		Env:    ctx.Env,
-		Stdin:  ctx.Stdin,
-		Stdout: ctx.Stdout,
-		Stderr: ctx.Stderr,
+		Invoked: invoked,
+		Dir:     dir,
+		Env:     ctx.Env,
+		Stdin:   ctx.Stdin,
+		Stdout:  ctx.Stdout,
+		Stderr:  ctx.Stderr,
 	}
 	start := time.Now()
 	exitCode, err := ExecuteTask(childCtx, task, args)

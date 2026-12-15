@@ -18,24 +18,33 @@ func executePackageScript(ctx RunContext, packageDir, name string, args []string
 		return 0, fmt.Errorf("script %q not found in %s", name, pkgPath)
 	}
 
-	var commands []string
+	type scriptStep struct {
+		name    string
+		command string
+	}
+	var steps []scriptStep
 	if pre, exists := pkg.Scripts["pre"+name]; exists {
-		commands = append(commands, RewriteScriptBody(pre))
+		steps = append(steps, scriptStep{name: "pre" + name, command: RewriteScriptBody(pre)})
 	}
 	mainCommand := RewriteScriptBody(mainBody)
 	for _, arg := range args {
 		mainCommand += " " + shellQuote(arg)
 	}
-	commands = append(commands, mainCommand)
+	steps = append(steps, scriptStep{name: name, command: mainCommand})
 	if post, exists := pkg.Scripts["post"+name]; exists {
-		commands = append(commands, RewriteScriptBody(post))
+		steps = append(steps, scriptStep{name: "post" + name, command: RewriteScriptBody(post)})
 	}
 
 	stepCtx := ctx
 	stepCtx.Dir = packageDir
 	stepCtx.Env = prependNodeModulesBin(ctx.Env, packageDir)
-	for _, command := range commands {
-		exitCode, err := runStreaming(stepCtx, "/bin/sh", "-c", command)
+	invoked := ctx.Invoked
+	if invoked == "" {
+		invoked = "r"
+	}
+	for _, step := range steps {
+		fmt.Fprintf(stepCtx.Stderr, "%s: %s: %s\n", invoked, step.name, step.command)
+		exitCode, err := runStreaming(stepCtx, "/bin/sh", "-c", step.command)
 		if err != nil {
 			return 0, err
 		}
