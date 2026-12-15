@@ -102,10 +102,6 @@ func TestRunPlaceholderInvocations(t *testing.T) {
 		{"rr", []string{"dev"}},
 		{"rt", nil},
 		{"rb", []string{"--fast"}},
-		{"ri", []string{"lodash"}},
-		{"rid", []string{"typescript"}},
-		{"rit", []string{"zod"}},
-		{"ru", []string{"lodash"}},
 		{"r", []string{"completions", "fish"}},
 	}
 	for _, tt := range tests {
@@ -561,5 +557,230 @@ func TestRunMalformedPackageJSONErrorsWithoutElapsedLine(t *testing.T) {
 	}
 	if strings.Contains(stderr, "finished in") || strings.Contains(stderr, "failed (exit") {
 		t.Errorf("stderr = %q, must not contain elapsed line", stderr)
+	}
+}
+
+func TestRunPackageAliasCLIElapsedSuccessLabels(t *testing.T) {
+	tests := []struct {
+		invoked string
+		args    []string
+		label   string
+	}{
+		{invoked: "ri", args: nil, label: "install"},
+		{invoked: "ri", args: []string{"react"}, label: "add"},
+		{invoked: "rid", args: []string{"typescript"}, label: "add dev"},
+		{invoked: "rit", args: []string{"--exact"}, label: "add"},
+		{invoked: "ru", args: []string{"--help"}, label: "remove"},
+	}
+	for _, tt := range tests {
+		for _, pm := range []PackageManager{PackageManagerBun, PackageManagerNPM} {
+			t.Run(tt.invoked+"/"+string(pm), func(t *testing.T) {
+				f := newPackageOpFixture(t, pm)
+				code, stdout, stderr := runInDir(t, tt.invoked, tt.args, f.packageDir, f.env, "")
+				if code != 0 {
+					t.Errorf("exit code = %d, want 0 (stderr %q)", code, stderr)
+				}
+				if stdout != "" {
+					t.Errorf("stdout = %q, want empty", stdout)
+				}
+				pattern := regexp.MustCompile(`^` + regexp.QuoteMeta(tt.invoked+": "+tt.label) + ` finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+				if !pattern.MatchString(stderr) {
+					t.Errorf("stderr = %q, want single elapsed success line for %s %s", stderr, tt.invoked, tt.label)
+				}
+			})
+		}
+	}
+}
+
+func TestRunPackageAliasCLIFailureElapsedLine(t *testing.T) {
+	tests := []struct {
+		invoked string
+		args    []string
+		label   string
+		exitEnv string
+		exit    int
+	}{
+		{invoked: "ri", args: []string{"react"}, label: "add", exitEnv: "FAKE_EXIT=7", exit: 7},
+		{invoked: "rid", args: []string{"typescript"}, label: "add dev", exitEnv: "FAKE_EXIT=3", exit: 3},
+		{invoked: "rit", args: []string{"react"}, label: "add", exitEnv: "FAKE_EXIT=4", exit: 4},
+		{invoked: "ru", args: []string{"lodash"}, label: "remove", exitEnv: "FAKE_EXIT=5", exit: 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.invoked, func(t *testing.T) {
+			f := newPackageOpFixture(t, PackageManagerNPM)
+			env := append([]string{}, f.env...)
+			env = append(env, tt.exitEnv)
+			code, stdout, stderr := runInDir(t, tt.invoked, tt.args, f.packageDir, env, "")
+			if code != tt.exit {
+				t.Errorf("exit code = %d, want %d", code, tt.exit)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			pattern := regexp.MustCompile(`^` + regexp.QuoteMeta(tt.invoked+": "+tt.label) + ` failed \(exit ` + regexp.QuoteMeta(strings.TrimSpace(tt.exitEnv[len("FAKE_EXIT="):])) + `\) in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+			if !pattern.MatchString(stderr) {
+				t.Errorf("stderr = %q, want single elapsed failure line", stderr)
+			}
+		})
+	}
+}
+
+func TestRunPackageAliasCLIErrorsHaveNoElapsedLine(t *testing.T) {
+	t.Run("no package.json", func(t *testing.T) {
+		f := newPackageOpFixture(t, PackageManagerNPM)
+		dir := t.TempDir()
+		code, stdout, stderr := runInDir(t, "ri", nil, dir, f.env, "")
+		if code != 1 {
+			t.Errorf("exit code = %d, want 1", code)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want empty", stdout)
+		}
+		if !strings.HasPrefix(stderr, "ri: ") || !strings.Contains(stderr, "no package.json found") {
+			t.Errorf("stderr = %q, want ri: no package.json error", stderr)
+		}
+		if strings.Contains(stderr, "finished in") || strings.Contains(stderr, "failed (exit") {
+			t.Errorf("stderr = %q, must not contain elapsed line", stderr)
+		}
+	})
+
+	for _, alias := range []string{"rid", "rit", "ru"} {
+		t.Run(alias+" usage error", func(t *testing.T) {
+			f := newPackageOpFixture(t, PackageManagerNPM)
+			code, stdout, stderr := runInDir(t, alias, nil, f.packageDir, f.env, "")
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			want := alias + ": " + alias + " requires at least one package or flag\n"
+			if stderr != want {
+				t.Errorf("stderr = %q, want %q", stderr, want)
+			}
+			if strings.Contains(stderr, "finished in") || strings.Contains(stderr, "failed (exit") {
+				t.Errorf("stderr = %q, must not contain elapsed line", stderr)
+			}
+			assertNoFakeCalls(t, f.logPath)
+		})
+	}
+
+	t.Run("missing chosen package manager", func(t *testing.T) {
+		packageDir := t.TempDir()
+		writePackageJSON(t, packageDir, `{}`)
+		writeTestFile(t, filepath.Join(packageDir, "bun.lock"), "", 0o644)
+		binDir := t.TempDir()
+		writeFakePackageManager(t, binDir, "npm")
+		logPath := filepath.Join(t.TempDir(), "pm.log")
+		env := fakeEnv(binDir, "FAKE_LOG="+logPath)
+
+		code, stdout, stderr := runInDir(t, "ri", nil, packageDir, env, "")
+		if code != 1 {
+			t.Errorf("exit code = %d, want 1", code)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want empty", stdout)
+		}
+		if !strings.HasPrefix(stderr, "ri: ") || !strings.Contains(stderr, "bun") || !strings.Contains(stderr, "not found in PATH") {
+			t.Errorf("stderr = %q, want missing bun error", stderr)
+		}
+		if strings.Contains(stderr, "finished in") || strings.Contains(stderr, "failed (exit") {
+			t.Errorf("stderr = %q, must not contain elapsed line", stderr)
+		}
+		assertNoFakeCalls(t, logPath)
+	})
+
+	t.Run("malformed package.json", func(t *testing.T) {
+		f := newPackageOpFixture(t, PackageManagerNPM)
+		writePackageJSON(t, f.packageDir, `{broken`)
+		code, stdout, stderr := runInDir(t, "ri", nil, f.packageDir, f.env, "")
+		if code != 1 {
+			t.Errorf("exit code = %d, want 1", code)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want empty", stdout)
+		}
+		if !strings.HasPrefix(stderr, "ri: ") || !strings.Contains(stderr, "parse") || !strings.Contains(stderr, "package.json") {
+			t.Errorf("stderr = %q, want parse error with ri: prefix", stderr)
+		}
+		if strings.Contains(stderr, "finished in") || strings.Contains(stderr, "failed (exit") {
+			t.Errorf("stderr = %q, must not contain elapsed line", stderr)
+		}
+		assertNoFakeCalls(t, f.logPath)
+	})
+}
+
+func TestRunPackageAliasCLIRitPrintsSingleElapsedLine(t *testing.T) {
+	t.Run("happy path", func(t *testing.T) {
+		f := newPackageOpFixture(t, PackageManagerBun)
+		env := append([]string{}, f.env...)
+		env = append(env, "FAKE_VIEW_EXISTS=@types/react")
+		code, stdout, stderr := runInDir(t, "rit", []string{"react"}, f.packageDir, env, "")
+		if code != 0 {
+			t.Errorf("exit code = %d, want 0", code)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want empty (npm view output stays captured)", stdout)
+		}
+		pattern := regexp.MustCompile(`^rit: add finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+		if !pattern.MatchString(stderr) {
+			t.Errorf("stderr = %q, want exactly one elapsed line", stderr)
+		}
+	})
+
+	t.Run("missing types notice plus one elapsed line", func(t *testing.T) {
+		f := newPackageOpFixture(t, PackageManagerBun)
+		code, stdout, stderr := runInDir(t, "rit", []string{"react"}, f.packageDir, f.env, "")
+		if code != 0 {
+			t.Errorf("exit code = %d, want 0", code)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want empty", stdout)
+		}
+		lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("stderr = %q, want notice and one elapsed line", stderr)
+		}
+		if lines[0] != "r: no @types package for react; skipped" {
+			t.Errorf("notice = %q, want exact skipped notice", lines[0])
+		}
+		pattern := regexp.MustCompile(`^rit: add finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)$`)
+		if !pattern.MatchString(lines[1]) {
+			t.Errorf("elapsed line = %q, want rit add success line", lines[1])
+		}
+	})
+}
+
+func TestRunPackageAliasCLIForwardsFlagsLikeHelpUntouched(t *testing.T) {
+	tests := []struct {
+		invoked string
+		args    []string
+		label   string
+		pmArgs  []string
+	}{
+		{invoked: "ri", args: []string{"--help"}, label: "install", pmArgs: []string{"install", "--help"}},
+		{invoked: "rid", args: []string{"--help"}, label: "add dev", pmArgs: []string{"install", "-D", "--help"}},
+		{invoked: "rit", args: []string{"--help"}, label: "add", pmArgs: []string{"install", "--help"}},
+		{invoked: "ru", args: []string{"--help"}, label: "remove", pmArgs: []string{"uninstall", "--help"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.invoked, func(t *testing.T) {
+			f := newPackageOpFixture(t, PackageManagerNPM)
+			code, stdout, stderr := runInDir(t, tt.invoked, tt.args, f.packageDir, f.env, "")
+			if code != 0 {
+				t.Errorf("exit code = %d, want 0 (stderr %q)", code, stderr)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			pattern := regexp.MustCompile(`^` + regexp.QuoteMeta(tt.invoked+": "+tt.label) + ` finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+			if !pattern.MatchString(stderr) {
+				t.Errorf("stderr = %q, want elapsed success line", stderr)
+			}
+			assertFakeCalls(t, f.logPath, f.packageDir, fakePMCall{
+				Name: "npm",
+				Args: tt.pmArgs,
+			})
+		})
 	}
 }

@@ -59,16 +59,21 @@ func Run(invoked string, args []string, cwd string, env []string, stdin io.Reade
 		fmt.Fprintf(stderr, "unknown command name %q\n", invoked)
 		return 1
 	}
-	if invoked != "r" {
-		fmt.Fprintln(stderr, "r: not implemented")
-		return 1
-	}
 	ctx := RunContext{
 		Dir:    cwd,
 		Env:    env,
 		Stdin:  stdin,
 		Stdout: stdout,
 		Stderr: stderr,
+	}
+	if invoked != "r" {
+		switch invoked {
+		case "ri", "rid", "rit", "ru":
+			return runPackageAliasCLI(ctx, invoked, args)
+		default:
+			fmt.Fprintln(stderr, "r: not implemented")
+			return 1
+		}
 	}
 	if len(args) == 0 {
 		return runList(ctx)
@@ -121,6 +126,17 @@ func runList(ctx RunContext) int {
 		fmt.Fprintln(ctx.Stdout, "No tasks found.")
 	}
 	return 0
+}
+
+func runPackageAliasCLI(ctx RunContext, invoked string, args []string) int {
+	start := time.Now()
+	label, exitCode, err := RunPackageAlias(ctx, invoked, args)
+	if err != nil {
+		fmt.Fprintf(ctx.Stderr, "%s: %v\n", invoked, err)
+		return 1
+	}
+	fmt.Fprintln(ctx.Stderr, FormatElapsedLine(invoked, label, exitCode, time.Since(start)))
+	return exitCode
 }
 
 func runTask(ctx RunContext, name string, args []string) int {
