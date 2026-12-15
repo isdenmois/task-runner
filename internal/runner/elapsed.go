@@ -12,7 +12,7 @@ func FormatDuration(d time.Duration) string {
 	if d < time.Minute {
 		return fmt.Sprintf("%.2fs", d.Seconds())
 	}
-	return fmt.Sprintf("%dm %.1fs", int(d/time.Minute), (d%time.Minute).Seconds())
+	return fmt.Sprintf("%dm %.1fs", int(d/time.Minute), (d % time.Minute).Seconds())
 }
 
 func FormatElapsedLine(invoked, label string, exitCode int, d time.Duration) string {

@@ -17,7 +17,7 @@ const (
 )
 
 type Manifest struct {
-	Dir                                                string
+	Dir                                                 string
 	HasTaskfile, HasJustfile, HasPackageJSON, HasGradle bool
 }
 
