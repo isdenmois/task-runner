@@ -77,6 +77,11 @@ func TestRunHelp(t *testing.T) {
 					t.Errorf("help output missing %q:\n%s", want, stdout)
 				}
 			}
+			for _, hidden := range []string{"--list-tasks", "--list-deps"} {
+				if strings.Contains(stdout, hidden) {
+					t.Errorf("help output must not list hidden flag %q:\n%s", hidden, stdout)
+				}
+			}
 		})
 	}
 }
@@ -94,28 +99,84 @@ func TestRunUnknownApplet(t *testing.T) {
 	}
 }
 
-func TestRunPlaceholderInvocations(t *testing.T) {
-	tests := []struct {
-		invoked string
-		args    []string
-	}{
-		{"r", []string{"completions", "fish"}},
+func TestRunCompletionsFishCombinedScript(t *testing.T) {
+	code, stdout, stderr := runForTest(t, "r", "completions", "fish")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
 	}
-	for _, tt := range tests {
-		name := tt.invoked
-		if len(tt.args) > 0 {
-			name += " " + strings.Join(tt.args, " ")
+	want, err := FishCompletionScript("")
+	if err != nil {
+		t.Fatalf("FishCompletionScript(\"\") error: %v", err)
+	}
+	if stdout != want {
+		t.Errorf("stdout differs from generated combined script")
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	for _, cmd := range []string{"r", "rr", "rt", "rb", "ri", "rid", "rit", "ru"} {
+		if !strings.Contains(stdout, "complete -c "+cmd) {
+			t.Errorf("combined script missing registrations for %q", cmd)
 		}
-		t.Run(name, func(t *testing.T) {
-			code, stdout, stderr := runForTest(t, tt.invoked, tt.args...)
+	}
+}
+
+func TestRunCompletionsFishPerCommandScripts(t *testing.T) {
+	for _, cmd := range []string{"r", "rr", "rt", "rb", "ri", "rid", "rit", "ru"} {
+		t.Run(cmd, func(t *testing.T) {
+			code, stdout, stderr := runForTest(t, "r", "completions", "fish", cmd)
+			if code != 0 {
+				t.Errorf("exit code = %d, want 0", code)
+			}
+			want, err := FishCompletionScript(cmd)
+			if err != nil {
+				t.Fatalf("FishCompletionScript(%s) error: %v", cmd, err)
+			}
+			if stdout != want {
+				t.Errorf("stdout differs from generated script for %s", cmd)
+			}
+			if stderr != "" {
+				t.Errorf("stderr = %q, want empty", stderr)
+			}
+		})
+	}
+}
+
+func TestRunCompletionsFishBadUsage(t *testing.T) {
+	tests := [][]string{
+		{"completions"},
+		{"completions", "bash"},
+		{"completions", "fish", "r", "extra"},
+	}
+	for _, args := range tests {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			code, stdout, stderr := runForTest(t, "r", args...)
 			if code != 1 {
 				t.Errorf("exit code = %d, want 1", code)
 			}
 			if stdout != "" {
 				t.Errorf("stdout = %q, want empty", stdout)
 			}
-			if stderr != "r: not implemented\n" {
-				t.Errorf("stderr = %q, want %q", stderr, "r: not implemented\n")
+			if stderr != "r: usage: r completions fish [command]\n" {
+				t.Errorf("stderr = %q, want usage error", stderr)
+			}
+		})
+	}
+}
+
+func TestRunCompletionsFishUnknownCommand(t *testing.T) {
+	for _, command := range []string{"bogus", ""} {
+		t.Run(command, func(t *testing.T) {
+			code, stdout, stderr := runForTest(t, "r", "completions", "fish", command)
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			want := "r: unknown completion command \"" + command + "\"\n"
+			if stderr != want {
+				t.Errorf("stderr = %q, want %q", stderr, want)
 			}
 		})
 	}

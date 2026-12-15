@@ -99,8 +99,7 @@ func Run(invoked string, args []string, cwd string, env []string, stdin io.Reade
 	case "--list-deps":
 		return runListDepsHidden(ctx)
 	case "completions":
-		fmt.Fprintln(stderr, "r: not implemented")
-		return 1
+		return runCompletions(ctx, args)
 	}
 	if strings.HasPrefix(args[0], "-") {
 		fmt.Fprintf(stderr, "r: unknown flag %q\nRun 'r --help' for usage.\n", args[0])
@@ -163,6 +162,28 @@ func runListTasksHidden(ctx RunContext) int {
 		}
 		fmt.Fprintf(ctx.Stdout, "%s\t%s\n", task.Name, display)
 	}
+	return 0
+}
+
+func runCompletions(ctx RunContext, args []string) int {
+	if len(args) < 2 || len(args) > 3 || args[0] != "completions" || args[1] != "fish" {
+		fmt.Fprintln(ctx.Stderr, "r: usage: r completions fish [command]")
+		return 1
+	}
+	command := ""
+	if len(args) == 3 {
+		command = args[2]
+		if command == "" {
+			fmt.Fprintf(ctx.Stderr, "r: unknown completion command %q\n", command)
+			return 1
+		}
+	}
+	script, err := FishCompletionScript(command)
+	if err != nil {
+		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		return 1
+	}
+	fmt.Fprint(ctx.Stdout, script)
 	return 0
 }
 
