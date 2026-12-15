@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -70,6 +71,12 @@ func Run(invoked string, args []string, cwd string, env []string, stdin io.Reade
 		switch invoked {
 		case "ri", "rid", "rit", "ru":
 			return runPackageAliasCLI(ctx, invoked, args)
+		case "rt":
+			return runNamedTask(ctx, "rt", "test", args)
+		case "rb":
+			return runNamedTask(ctx, "rb", "build", args)
+		case "rr":
+			return runRunAlias(ctx, args)
 		default:
 			fmt.Fprintln(stderr, "r: not implemented")
 			return 1
@@ -140,18 +147,50 @@ func runPackageAliasCLI(ctx RunContext, invoked string, args []string) int {
 }
 
 func runTask(ctx RunContext, name string, args []string) int {
+	return runNamedTask(ctx, "r", name, args)
+}
+
+func runNamedTask(ctx RunContext, invoked, name string, args []string) int {
 	m, err := FindResolutionDir(ctx.Dir)
 	if err != nil {
-		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		fmt.Fprintf(ctx.Stderr, "%s: %v\n", invoked, err)
 		return 1
 	}
 	task, err := ResolveTask(ctx, m, name)
 	if err != nil {
-		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		fmt.Fprintf(ctx.Stderr, "%s: %v\n", invoked, err)
 		return 1
 	}
+	return executeTimedTask(ctx, invoked, m.Dir, task, args)
+}
+
+func runRunAlias(ctx RunContext, args []string) int {
+	m, err := FindResolutionDir(ctx.Dir)
+	if err != nil {
+		fmt.Fprintf(ctx.Stderr, "rr: %v\n", err)
+		return 1
+	}
+	for _, candidate := range []string{"start", "dev", "run"} {
+		task, err := ResolveTaskWithoutGradle(ctx, m, candidate)
+		if err == nil {
+			return executeTimedTask(ctx, "rr", m.Dir, task, args)
+		}
+		var notFound *TaskNotFoundError
+		if !errors.As(err, &notFound) {
+			fmt.Fprintf(ctx.Stderr, "rr: %v\n", err)
+			return 1
+		}
+	}
+	if m.HasGradle {
+		return executeTimedTask(ctx, "rr", m.Dir, Task{Name: "run", Source: SourceGradle}, args)
+	}
+	fmt.Fprintf(ctx.Stderr, "rr: no start, dev, or run task found in %s\n", m.Dir)
+	return 1
+}
+
+func executeTimedTask(ctx RunContext, invoked, dir string, task Task, args []string) int {
 	childCtx := RunContext{
-		Dir:    m.Dir,
+		Dir:    dir,
 		Env:    ctx.Env,
 		Stdin:  ctx.Stdin,
 		Stdout: ctx.Stdout,
@@ -160,9 +199,9 @@ func runTask(ctx RunContext, name string, args []string) int {
 	start := time.Now()
 	exitCode, err := ExecuteTask(childCtx, task, args)
 	if err != nil {
-		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		fmt.Fprintf(ctx.Stderr, "%s: %v\n", invoked, err)
 		return 1
 	}
-	fmt.Fprintln(ctx.Stderr, FormatElapsedLine("r", task.Name, exitCode, time.Since(start)))
+	fmt.Fprintln(ctx.Stderr, FormatElapsedLine(invoked, task.Name, exitCode, time.Since(start)))
 	return exitCode
 }
