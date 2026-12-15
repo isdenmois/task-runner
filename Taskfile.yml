@@ -1,0 +1,28 @@
+version: '3'
+
+vars:
+  GO: '{{.GO | default "go"}}'
+  BIN_DIR: '{{.BIN_DIR | default (printf "%s/.bin" (env "HOME"))}}'
+  XDG_CONFIG_HOME: '{{env "XDG_CONFIG_HOME" | default (printf "%s/.config" (env "HOME"))}}'
+  COMPLETION_DIR: '{{.COMPLETION_DIR | default (printf "%s/fish/completions" .XDG_CONFIG_HOME)}}'
+  ALIASES: rr rt rb ri rid rit ru
+
+tasks:
+  build:
+    desc: Build bin/r
+    cmds:
+      - '{{.GO}} build -o bin/r ./cmd/r'
+
+  test:
+    desc: Run Go tests
+    cmds:
+      - '{{.GO}} test ./...'
+
+  install:
+    desc: Build and install r, its aliases, and fish completions
+    deps: [build]
+    cmds:
+      - mkdir -p "{{.BIN_DIR}}" "{{.COMPLETION_DIR}}"
+      - install -m 0755 bin/r "{{.BIN_DIR}}/r"
+      - for a in {{.ALIASES}}; do ln -sf r "{{.BIN_DIR}}/$a"; done
+      - for c in r {{.ALIASES}}; do ./bin/r completions fish "$c" > "{{.COMPLETION_DIR}}/$c.fish"; done

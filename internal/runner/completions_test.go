@@ -195,6 +195,21 @@ func fishSingleQuote(s string) string {
 	return "'" + s + "'"
 }
 
+func fishTestEnv(t *testing.T, binDir string) []string {
+	t.Helper()
+	path := binDir
+	if processPath := os.Getenv("PATH"); processPath != "" {
+		path += string(os.PathListSeparator) + processPath
+	}
+	home := t.TempDir()
+	return []string{
+		"PATH=" + path,
+		"HOME=" + home,
+		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
+		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"),
+	}
+}
+
 func runFishCompletions(t *testing.T, fishPath, binDir, script, input string) string {
 	t.Helper()
 	scriptPath := filepath.Join(t.TempDir(), "completions.fish")
@@ -203,11 +218,7 @@ func runFishCompletions(t *testing.T, fishPath, binDir, script, input string) st
 	}
 	commandText := fmt.Sprintf("source %s; complete -C%s", fishSingleQuote(scriptPath), fishSingleQuote(input))
 	cmd := exec.Command(fishPath, "-c", commandText)
-	path := binDir
-	if processPath := os.Getenv("PATH"); processPath != "" {
-		path += string(os.PathListSeparator) + processPath
-	}
-	cmd.Env = []string{"PATH=" + path}
+	cmd.Env = fishTestEnv(t, binDir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -227,11 +238,7 @@ func loadFishScript(t *testing.T, fishPath, binDir, script string) {
 		t.Fatalf("write script: %v", err)
 	}
 	cmd := exec.Command(fishPath, "-c", "source "+fishSingleQuote(scriptPath))
-	path := binDir
-	if processPath := os.Getenv("PATH"); processPath != "" {
-		path += string(os.PathListSeparator) + processPath
-	}
-	cmd.Env = []string{"PATH=" + path}
+	cmd.Env = fishTestEnv(t, binDir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
