@@ -2,15 +2,47 @@ package runner
 
 import (
 	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
 func runForTest(t *testing.T, invoked string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	return runInDir(t, invoked, args, t.TempDir(), nil, "")
+}
+
+func runInDir(t *testing.T, invoked string, args []string, cwd string, env []string, stdin string) (code int, stdout, stderr string) {
+	t.Helper()
 	var out, errOut bytes.Buffer
-	code = Run(invoked, args, t.TempDir(), nil, strings.NewReader(""), &out, &errOut)
+	code = Run(invoked, args, cwd, env, strings.NewReader(stdin), &out, &errOut)
 	return code, out.String(), errOut.String()
+}
+
+func writeTestFile(t *testing.T, path, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func writeFakeTaskForCLI(t *testing.T, binDir string) {
+	t.Helper()
+	writeFakeBinary(t, binDir, "task", `if [ "$1" = "--list-all" ]; then
+printf '%s\n' "$TASK_LIST_JSON"
+exit 0
+fi
+printf 'ARGS:%s\n' "$*" >> "$FAKE_LOG"
+printf 'CWD:%s\n' "$(pwd)" >> "$FAKE_LOG"
+printf 'task output\n'
+exit "$EXEC_EXIT"
+`)
 }
 
 func TestRunVersion(t *testing.T) {
@@ -67,9 +99,6 @@ func TestRunPlaceholderInvocations(t *testing.T) {
 		invoked string
 		args    []string
 	}{
-		{"r", nil},
-		{"r", []string{"build"}},
-		{"r", []string{"--list"}},
 		{"rr", []string{"dev"}},
 		{"rt", nil},
 		{"rb", []string{"--fast"}},
@@ -77,6 +106,7 @@ func TestRunPlaceholderInvocations(t *testing.T) {
 		{"rid", []string{"typescript"}},
 		{"rit", []string{"zod"}},
 		{"ru", []string{"lodash"}},
+		{"r", []string{"completions", "fish"}},
 	}
 	for _, tt := range tests {
 		name := tt.invoked
@@ -95,5 +125,316 @@ func TestRunPlaceholderInvocations(t *testing.T) {
 				t.Errorf("stderr = %q, want %q", stderr, "r: not implemented\n")
 			}
 		})
+	}
+}
+
+func TestRunListShowsWinningTasksSourcesAndDescriptions(t *testing.T) {
+	binDir := t.TempDir()
+	writeFakeTaskForCLI(t, binDir)
+	writeFakeBinary(t, binDir, "just", `printf '%s\n' "$JUST_LIST_JSON"`)
+	manifestDir := t.TempDir()
+	writeTestFile(t, filepath.Join(manifestDir, "Taskfile.yml"), "version: '3'\n", 0o644)
+	writeTestFile(t, filepath.Join(manifestDir, "justfile"), "test:\n\t@true\n", 0o644)
+	writeTestFile(t, filepath.Join(manifestDir, "package.json"), `{"scripts":{"format":"fmt","test":"npm test","build":"b"}}`, 0o644)
+	writeTestFile(t, filepath.Join(manifestDir, "gradlew"), "#!/bin/sh\n", 0o644)
+	nested := filepath.Join(manifestDir, "sub", "deep")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatalf("mkdir nested: %v", err)
+	}
+	env := fakeEnv(binDir,
+		`TASK_LIST_JSON={"tasks":[{"name":"test","desc":"Run tests","aliases":[]},{"name":"build","desc":"Build project","aliases":[]}]}`,
+		`JUST_LIST_JSON={"recipes":{"lint":{"name":"lint","doc":"Lint code","private":false},"test":{"name":"test","doc":"Shadowed","private":false}},"aliases":{}}`,
+	)
+	want := "build\tTaskfile\tBuild project\n" +
+		"format\tpackage.json\n" +
+		"lint\tjustfile\tLint code\n" +
+		"test\tTaskfile\tRun tests\n" +
+		"Gradle tasks are not listed; run ./gradlew tasks\n"
+
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "bare", args: nil},
+		{name: "--list", args: []string{"--list"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, stdout, stderr := runInDir(t, "r", tt.args, nested, env, "")
+			if code != 0 {
+				t.Errorf("exit code = %d, want 0", code)
+			}
+			if stdout != want {
+				t.Errorf("stdout = %q, want %q", stdout, want)
+			}
+			if stderr != "" {
+				t.Errorf("stderr = %q, want empty", stderr)
+			}
+		})
+	}
+}
+
+func TestRunListGradleOnlyPrintsNotListedNote(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "gradlew"), "#!/bin/sh\n", 0o644)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"--list"}, dir, nil, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	want := "Gradle tasks are not listed; run ./gradlew tasks\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestRunListNoTasksPrintsNoTasksFound(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "package.json"), "{}\n", 0o644)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"--list"}, dir, nil, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != "No tasks found.\n" {
+		t.Errorf("stdout = %q, want %q", stdout, "No tasks found.\n")
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestRunListListerError(t *testing.T) {
+	binDir := t.TempDir()
+	writeFakeBinary(t, binDir, "task", "printf 'bad taskfile\\n' >&2\nexit 2\n")
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "Taskfile.yml"), "version: '3'\n", 0o644)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"--list"}, dir, fakeEnv(binDir), "")
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if stderr != "r: task --list-all --json failed (exit 2): bad taskfile\n" {
+		t.Errorf("stderr = %q, want lister error prefixed with r:", stderr)
+	}
+}
+
+func TestRunUnknownFlag(t *testing.T) {
+	code, stdout, stderr := runInDir(t, "r", []string{"--bogus"}, t.TempDir(), nil, "")
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if !strings.HasPrefix(stderr, "r: unknown flag \"--bogus\"\n") {
+		t.Errorf("stderr = %q, want unknown flag error", stderr)
+	}
+	if !strings.Contains(strings.ToLower(stderr), "usage") {
+		t.Errorf("stderr = %q, want usage hint", stderr)
+	}
+	if strings.Contains(stderr, "finished in") || strings.Contains(stderr, "failed (exit") {
+		t.Errorf("stderr = %q, must not contain elapsed line", stderr)
+	}
+}
+
+func TestRunTaskExecutesResolvedTaskfileTaskFromNestedDir(t *testing.T) {
+	binDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "task.log")
+	writeFakeTaskForCLI(t, binDir)
+	manifestDir := t.TempDir()
+	writeTestFile(t, filepath.Join(manifestDir, "Taskfile.yml"), "version: '3'\n", 0o644)
+	nested := filepath.Join(manifestDir, "sub", "deep")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatalf("mkdir nested: %v", err)
+	}
+	env := fakeEnv(binDir,
+		`TASK_LIST_JSON={"tasks":[{"name":"test","desc":"Run tests","aliases":[]}]}`,
+		"FAKE_LOG="+logPath,
+		"EXEC_EXIT=0",
+	)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"test", "arg1"}, nested, env, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != "task output\n" {
+		t.Errorf("stdout = %q, want %q", stdout, "task output\n")
+	}
+	finished := regexp.MustCompile(`^r: test finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+	if !finished.MatchString(stderr) {
+		t.Errorf("stderr = %q, want elapsed success line", stderr)
+	}
+	log := readLogLines(t, logPath)
+	if len(log) != 2 {
+		t.Fatalf("log lines = %#v, want 2 lines", log)
+	}
+	if log[0] != "ARGS:test -- arg1" {
+		t.Errorf("logged args = %q, want %q", log[0], "ARGS:test -- arg1")
+	}
+	if log[1] != "CWD:"+manifestDir {
+		t.Errorf("logged cwd = %q, want %q", log[1], "CWD:"+manifestDir)
+	}
+}
+
+func TestRunTaskFailureReturnsExitCodeAndElapsedLine(t *testing.T) {
+	binDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "task.log")
+	writeFakeTaskForCLI(t, binDir)
+	manifestDir := t.TempDir()
+	writeTestFile(t, filepath.Join(manifestDir, "Taskfile.yml"), "version: '3'\n", 0o644)
+	env := fakeEnv(binDir,
+		`TASK_LIST_JSON={"tasks":[{"name":"test","desc":"Run tests","aliases":[]}]}`,
+		"FAKE_LOG="+logPath,
+		"EXEC_EXIT=9",
+	)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"test"}, manifestDir, env, "")
+	if code != 9 {
+		t.Errorf("exit code = %d, want 9", code)
+	}
+	if stdout != "task output\n" {
+		t.Errorf("stdout = %q, want %q", stdout, "task output\n")
+	}
+	failed := regexp.MustCompile(`^r: test failed \(exit 9\) in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+	if !failed.MatchString(stderr) {
+		t.Errorf("stderr = %q, want elapsed failure line", stderr)
+	}
+}
+
+func TestRunUnknownTaskReportsAvailableAndNoElapsedLine(t *testing.T) {
+	binDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "task.log")
+	writeFakeTaskForCLI(t, binDir)
+	manifestDir := t.TempDir()
+	writeTestFile(t, filepath.Join(manifestDir, "Taskfile.yml"), "version: '3'\n", 0o644)
+	env := fakeEnv(binDir,
+		`TASK_LIST_JSON={"tasks":[{"name":"test","desc":"Run tests","aliases":[]},{"name":"build","desc":"Build","aliases":[]}]}`,
+		"FAKE_LOG="+logPath,
+		"EXEC_EXIT=0",
+	)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"deploy"}, manifestDir, env, "")
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	want := "r: task \"deploy\" not found; available tasks: build, test\n"
+	if stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	if strings.Contains(stderr, "finished in") || strings.Contains(stderr, "failed (exit") {
+		t.Errorf("stderr = %q, must not contain elapsed line", stderr)
+	}
+	if _, err := os.Stat(logPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("task CLI execution log exists (err=%v), want task not executed", err)
+	}
+}
+
+func TestRunNoManifestError(t *testing.T) {
+	for _, args := range [][]string{{"test"}, {"--list"}} {
+		name := strings.Join(args, " ")
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := runInDir(t, "r", args, t.TempDir(), nil, "")
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			if !strings.HasPrefix(stderr, "r: ") {
+				t.Errorf("stderr = %q, want r: prefix", stderr)
+			}
+			if !strings.Contains(stderr, "no Taskfile, justfile, package.json, or ./gradlew found") {
+				t.Errorf("stderr = %q, want no manifest error", stderr)
+			}
+			if strings.Contains(stderr, "finished in") || strings.Contains(stderr, "failed (exit") {
+				t.Errorf("stderr = %q, must not contain elapsed line", stderr)
+			}
+		})
+	}
+}
+
+func TestRunJustfileTaskExecution(t *testing.T) {
+	binDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "just.log")
+	writeFakeBinary(t, binDir, "just", `if [ "$1" = "--dump" ]; then
+printf '%s\n' "$JUST_LIST_JSON"
+exit 0
+fi
+printf 'ARGS:%s\n' "$*" >> "$FAKE_LOG"
+printf 'CWD:%s\n' "$(pwd)" >> "$FAKE_LOG"
+printf 'just output\n'
+exit 0
+`)
+	manifestDir := t.TempDir()
+	writeTestFile(t, filepath.Join(manifestDir, "justfile"), "deploy:\n\t@true\n", 0o644)
+	env := fakeEnv(binDir,
+		`JUST_LIST_JSON={"recipes":{"deploy":{"name":"deploy","doc":"Deploy it","private":false}},"aliases":{}}`,
+		"FAKE_LOG="+logPath,
+	)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"deploy", "arg1"}, manifestDir, env, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != "just output\n" {
+		t.Errorf("stdout = %q, want %q", stdout, "just output\n")
+	}
+	finished := regexp.MustCompile(`^r: deploy finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+	if !finished.MatchString(stderr) {
+		t.Errorf("stderr = %q, want elapsed success line", stderr)
+	}
+	log := readLogLines(t, logPath)
+	if len(log) != 2 {
+		t.Fatalf("log lines = %#v, want 2 lines", log)
+	}
+	if log[0] != "ARGS:deploy arg1" {
+		t.Errorf("logged args = %q, want %q", log[0], "ARGS:deploy arg1")
+	}
+	if log[1] != "CWD:"+manifestDir {
+		t.Errorf("logged cwd = %q, want %q", log[1], "CWD:"+manifestDir)
+	}
+}
+
+func TestRunGradleBlindFallbackExecution(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "gradle.log")
+	writeTestFile(t, filepath.Join(dir, "gradlew"), `#!/bin/sh
+printf 'ARGS:%s\n' "$*" >> "$FAKE_LOG"
+printf 'CWD:%s\n' "$(pwd)" >> "$FAKE_LOG"
+printf 'gradle output\n'
+exit 0
+`, 0o755)
+	env := []string{"PATH=/usr/bin:/bin", "FAKE_LOG=" + logPath}
+
+	code, stdout, stderr := runInDir(t, "r", []string{"clean", "arg1"}, dir, env, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != "gradle output\n" {
+		t.Errorf("stdout = %q, want %q", stdout, "gradle output\n")
+	}
+	finished := regexp.MustCompile(`^r: clean finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+	if !finished.MatchString(stderr) {
+		t.Errorf("stderr = %q, want elapsed success line", stderr)
+	}
+	log := readLogLines(t, logPath)
+	if len(log) != 2 {
+		t.Fatalf("log lines = %#v, want 2 lines", log)
+	}
+	if log[0] != "ARGS:clean arg1" {
+		t.Errorf("logged args = %q, want %q", log[0], "ARGS:clean arg1")
+	}
+	if log[1] != "CWD:"+dir {
+		t.Errorf("logged cwd = %q, want %q", log[1], "CWD:"+dir)
 	}
 }

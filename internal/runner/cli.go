@@ -3,6 +3,9 @@ package runner
 import (
 	"fmt"
 	"io"
+	"sort"
+	"strings"
+	"time"
 )
 
 const Version = "0.1.0"
@@ -56,16 +59,94 @@ func Run(invoked string, args []string, cwd string, env []string, stdin io.Reade
 		fmt.Fprintf(stderr, "unknown command name %q\n", invoked)
 		return 1
 	}
-	if invoked == "r" && len(args) > 0 {
-		switch args[0] {
-		case "--version":
-			fmt.Fprintf(stdout, "r %s\n", Version)
-			return 0
-		case "--help", "-h":
-			fmt.Fprint(stdout, usage)
-			return 0
+	if invoked != "r" {
+		fmt.Fprintln(stderr, "r: not implemented")
+		return 1
+	}
+	ctx := RunContext{
+		Dir:    cwd,
+		Env:    env,
+		Stdin:  stdin,
+		Stdout: stdout,
+		Stderr: stderr,
+	}
+	if len(args) == 0 {
+		return runList(ctx)
+	}
+	switch args[0] {
+	case "--version":
+		fmt.Fprintf(stdout, "r %s\n", Version)
+		return 0
+	case "--help", "-h":
+		fmt.Fprint(stdout, usage)
+		return 0
+	case "--list":
+		return runList(ctx)
+	case "completions":
+		fmt.Fprintln(stderr, "r: not implemented")
+		return 1
+	}
+	if strings.HasPrefix(args[0], "-") {
+		fmt.Fprintf(stderr, "r: unknown flag %q\nRun 'r --help' for usage.\n", args[0])
+		return 1
+	}
+	return runTask(ctx, args[0], args[1:])
+}
+
+func runList(ctx RunContext) int {
+	m, err := FindResolutionDir(ctx.Dir)
+	if err != nil {
+		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		return 1
+	}
+	tasks, err := ListWinningTasks(ctx, m)
+	if err != nil {
+		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		return 1
+	}
+	sort.SliceStable(tasks, func(i, j int) bool {
+		return tasks[i].Name < tasks[j].Name
+	})
+	for _, task := range tasks {
+		if task.Description == "" {
+			fmt.Fprintf(ctx.Stdout, "%s\t%s\n", task.Name, task.Source)
+		} else {
+			fmt.Fprintf(ctx.Stdout, "%s\t%s\t%s\n", task.Name, task.Source, task.Description)
 		}
 	}
-	fmt.Fprintln(stderr, "r: not implemented")
-	return 1
+	if m.HasGradle {
+		fmt.Fprintln(ctx.Stdout, "Gradle tasks are not listed; run ./gradlew tasks")
+	}
+	if len(tasks) == 0 && !m.HasGradle {
+		fmt.Fprintln(ctx.Stdout, "No tasks found.")
+	}
+	return 0
+}
+
+func runTask(ctx RunContext, name string, args []string) int {
+	m, err := FindResolutionDir(ctx.Dir)
+	if err != nil {
+		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		return 1
+	}
+	task, err := ResolveTask(ctx, m, name)
+	if err != nil {
+		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		return 1
+	}
+	childCtx := RunContext{
+		Dir:    m.Dir,
+		Env:    ctx.Env,
+		Stdin:  ctx.Stdin,
+		Stdout: ctx.Stdout,
+		Stderr: ctx.Stderr,
+	}
+	start := time.Now()
+	exitCode, err := ExecuteTask(childCtx, task, args)
+	if err != nil {
+		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(ctx.Stderr, FormatElapsedLine("r", task.Name, exitCode, time.Since(start)))
+	return exitCode
 }
