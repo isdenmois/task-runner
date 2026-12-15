@@ -1,10 +1,15 @@
 package runner
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func writeFakeBinary(t *testing.T, dir, name, body string) string {
@@ -161,5 +166,149 @@ func TestRunCapturedSignalExitCode(t *testing.T) {
 	}
 	if exitCode != 128+15 {
 		t.Errorf("exitCode = %d, want %d", exitCode, 128+15)
+	}
+}
+
+func TestRunStreamingStreamsStdioInheritsDirEnvAndExitCode(t *testing.T) {
+	binDir := t.TempDir()
+	writeFakeBinary(t, binDir, "fake-stream", `read line
+printf 'out:%s:%s\n' "$STREAM_VAR" "$line"
+pwd
+printf 'err:%s\n' "$*" >&2
+exit 7
+`)
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	ctx := RunContext{
+		Dir:    dir,
+		Env:    fakeEnv(binDir, "STREAM_VAR=hello"),
+		Stdin:  strings.NewReader("from-stdin\n"),
+		Stdout: &stdout,
+		Stderr: &stderr,
+	}
+
+	exitCode, err := runStreaming(ctx, "fake-stream", "one", "two three")
+	if err != nil {
+		t.Fatalf("runStreaming error: %v", err)
+	}
+	if exitCode != 7 {
+		t.Errorf("exitCode = %d, want 7", exitCode)
+	}
+	wantStdout := "out:hello:from-stdin\n" + dir + "\n"
+	if stdout.String() != wantStdout {
+		t.Errorf("stdout = %q, want %q", stdout.String(), wantStdout)
+	}
+	wantStderr := "err:one two three\n"
+	if stderr.String() != wantStderr {
+		t.Errorf("stderr = %q, want %q", stderr.String(), wantStderr)
+	}
+}
+
+func TestRunStreamingMissingExecutable(t *testing.T) {
+	ctx := RunContext{
+		Dir:    t.TempDir(),
+		Env:    fakeEnv(t.TempDir()),
+		Stdout: &bytes.Buffer{},
+		Stderr: &bytes.Buffer{},
+	}
+
+	exitCode, err := runStreaming(ctx, "definitely-missing-tool")
+	if err == nil {
+		t.Fatal("runStreaming error = nil, want *ExecNotFoundError")
+	}
+	var notFound *ExecNotFoundError
+	if !errors.As(err, &notFound) {
+		t.Fatalf("error = %T %v, want *ExecNotFoundError", err, err)
+	}
+	if exitCode != 0 {
+		t.Errorf("exitCode = %d, want 0", exitCode)
+	}
+}
+
+func TestRunStreamingSignalExitCode(t *testing.T) {
+	ctx := RunContext{
+		Dir:    t.TempDir(),
+		Env:    []string{"PATH=/usr/bin:/bin"},
+		Stdout: &bytes.Buffer{},
+		Stderr: &bytes.Buffer{},
+	}
+
+	exitCode, err := runStreaming(ctx, "/bin/sh", "-c", "kill -TERM $$")
+	if err != nil {
+		t.Fatalf("runStreaming error: %v", err)
+	}
+	if exitCode != 128+15 {
+		t.Errorf("exitCode = %d, want %d", exitCode, 128+15)
+	}
+}
+
+func TestRunStreamingForwardsTERMToProcessGroup(t *testing.T) {
+	binDir := t.TempDir()
+	pidPath := filepath.Join(t.TempDir(), "child.pid")
+	writeFakeBinary(t, binDir, "fake-sleep", `printf '%s\n' "$$" > "$PID_FILE"
+sleep 30
+`)
+	ctx := RunContext{
+		Dir:    t.TempDir(),
+		Env:    []string{"PATH=" + binDir + ":/usr/bin:/bin", "PID_FILE=" + pidPath},
+		Stdout: &bytes.Buffer{},
+		Stderr: &bytes.Buffer{},
+	}
+
+	type result struct {
+		exitCode int
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		exitCode, err := runStreaming(ctx, "fake-sleep")
+		done <- result{exitCode: exitCode, err: err}
+	}()
+
+	var pid int
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		data, err := os.ReadFile(pidPath)
+		if err == nil && strings.TrimSpace(string(data)) != "" {
+			pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
+			if err != nil {
+				t.Fatalf("parse child pid %q: %v", data, err)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for child pid file")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	defer func() { _ = syscall.Kill(-pid, syscall.SIGKILL) }()
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatalf("send SIGTERM to test process: %v", err)
+	}
+
+	var got result
+	select {
+	case got = <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for runStreaming to return after SIGTERM")
+	}
+	if got.err != nil {
+		t.Fatalf("runStreaming error: %v", got.err)
+	}
+	if got.exitCode != 128+15 {
+		t.Errorf("exitCode = %d, want %d", got.exitCode, 128+15)
+	}
+
+	deadline = time.Now().Add(time.Second)
+	for {
+		err := syscall.Kill(pid, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("child pid %d still alive after SIGTERM forwarding (kill 0 err=%v)", pid, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
