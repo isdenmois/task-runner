@@ -438,3 +438,128 @@ exit 0
 		t.Errorf("logged cwd = %q, want %q", log[1], "CWD:"+dir)
 	}
 }
+
+func TestRunPackageScriptFromNestedSubdirRunsInManifestDir(t *testing.T) {
+	manifestDir := t.TempDir()
+	writeTestFile(t, filepath.Join(manifestDir, "package.json"), `{"scripts":{"test":"pwd"}}`, 0o644)
+	nested := filepath.Join(manifestDir, "sub", "deep")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatalf("mkdir nested: %v", err)
+	}
+	env := []string{"PATH=/usr/bin:/bin"}
+
+	code, stdout, stderr := runInDir(t, "r", []string{"test"}, nested, env, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != manifestDir+"\n" {
+		t.Errorf("stdout = %q, want %q", stdout, manifestDir+"\n")
+	}
+	finished := regexp.MustCompile(`^r: test finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+	if !finished.MatchString(stderr) {
+		t.Errorf("stderr = %q, want single elapsed success line", stderr)
+	}
+}
+
+func TestRunTaskSelectsTaskfileOverPackageScript(t *testing.T) {
+	binDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "task.log")
+	writeFakeTaskForCLI(t, binDir)
+	manifestDir := t.TempDir()
+	writeTestFile(t, filepath.Join(manifestDir, "Taskfile.yml"), "version: '3'\n", 0o644)
+	writeTestFile(t, filepath.Join(manifestDir, "package.json"), `{"scripts":{"test":"echo package script"}}`, 0o644)
+	env := fakeEnv(binDir,
+		`TASK_LIST_JSON={"tasks":[{"name":"test","desc":"Run tests","aliases":[]}]}`,
+		"FAKE_LOG="+logPath,
+		"EXEC_EXIT=0",
+	)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"test"}, manifestDir, env, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != "task output\n" {
+		t.Errorf("stdout = %q, want task output", stdout)
+	}
+	finished := regexp.MustCompile(`^r: test finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+	if !finished.MatchString(stderr) {
+		t.Errorf("stderr = %q, want elapsed success line", stderr)
+	}
+	if log := readLogLines(t, logPath); len(log) != 2 || log[0] != "ARGS:test" {
+		t.Errorf("task log = %#v, want Taskfile task invoked", log)
+	}
+}
+
+func TestRunPackageScriptForwardsArgsViaCLI(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "package.json"), `{"scripts":{"test":"echo"}}`, 0o644)
+	env := []string{"PATH=/usr/bin:/bin"}
+
+	code, stdout, stderr := runInDir(t, "r", []string{"test", "hello world", "--flag", "it's"}, dir, env, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != "hello world --flag it's\n" {
+		t.Errorf("stdout = %q, want %q", stdout, "hello world --flag it's\n")
+	}
+	finished := regexp.MustCompile(`^r: test finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+	if !finished.MatchString(stderr) {
+		t.Errorf("stderr = %q, want elapsed success line", stderr)
+	}
+}
+
+func TestRunPackageScriptHooksShareSingleElapsedLine(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "package.json"), `{"scripts":{"prebuild":"echo pre","build":"echo main","postbuild":"echo post"}}`, 0o644)
+	env := []string{"PATH=/usr/bin:/bin"}
+
+	code, stdout, stderr := runInDir(t, "r", []string{"build"}, dir, env, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != "pre\nmain\npost\n" {
+		t.Errorf("stdout = %q, want %q", stdout, "pre\nmain\npost\n")
+	}
+	finished := regexp.MustCompile(`^r: build finished in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+	if !finished.MatchString(stderr) {
+		t.Errorf("stderr = %q, want exactly one elapsed line covering hooks", stderr)
+	}
+}
+
+func TestRunPackageScriptFailureReturnsExitAndElapsedFailureLine(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "package.json"), `{"scripts":{"prebuild":"echo pre","build":"echo main; exit 7","postbuild":"echo post"}}`, 0o644)
+	env := []string{"PATH=/usr/bin:/bin"}
+
+	code, stdout, stderr := runInDir(t, "r", []string{"build"}, dir, env, "")
+	if code != 7 {
+		t.Errorf("exit code = %d, want 7", code)
+	}
+	if stdout != "pre\nmain\n" {
+		t.Errorf("stdout = %q, want pre and main only (%q)", stdout, "pre\nmain\n")
+	}
+	failed := regexp.MustCompile(`^r: build failed \(exit 7\) in (\d+ms|\d+\.\d{2}s|\d+m \d+\.\ds)\n$`)
+	if !failed.MatchString(stderr) {
+		t.Errorf("stderr = %q, want single elapsed failure line", stderr)
+	}
+}
+
+func TestRunMalformedPackageJSONErrorsWithoutElapsedLine(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "package.json"), "{broken", 0o644)
+	env := []string{"PATH=/usr/bin:/bin"}
+
+	code, stdout, stderr := runInDir(t, "r", []string{"test"}, dir, env, "")
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if !strings.HasPrefix(stderr, "r: ") || !strings.Contains(stderr, "parse") || !strings.Contains(stderr, "package.json") {
+		t.Errorf("stderr = %q, want clear parse error with r: prefix", stderr)
+	}
+	if strings.Contains(stderr, "finished in") || strings.Contains(stderr, "failed (exit") {
+		t.Errorf("stderr = %q, must not contain elapsed line", stderr)
+	}
+}
