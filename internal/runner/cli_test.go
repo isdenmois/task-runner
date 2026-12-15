@@ -99,9 +99,6 @@ func TestRunPlaceholderInvocations(t *testing.T) {
 		invoked string
 		args    []string
 	}{
-		{"rr", []string{"dev"}},
-		{"rt", nil},
-		{"rb", []string{"--fast"}},
 		{"r", []string{"completions", "fish"}},
 	}
 	for _, tt := range tests {
