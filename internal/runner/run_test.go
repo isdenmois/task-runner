@@ -221,17 +221,24 @@ func TestExecuteTaskMissingCLIErrors(t *testing.T) {
 	}
 }
 
-func TestExecuteTaskPackageJSONNotImplemented(t *testing.T) {
-	ctx := RunContext{Dir: t.TempDir(), Env: fakeEnv(t.TempDir())}
+func TestExecuteTaskPackageJSONMissingScript(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"scripts":{"build":"echo hi"}}`), 0o644); err != nil {
+		t.Fatalf("write package.json: %v", err)
+	}
+	ctx := RunContext{Dir: dir, Env: fakeEnv(t.TempDir())}
 
 	exitCode, err := ExecuteTask(ctx, Task{Name: "test", Source: SourcePackageJSON}, nil)
 	if err == nil {
-		t.Fatal("ExecuteTask error = nil, want not implemented error")
+		t.Fatal("ExecuteTask error = nil, want missing script error")
 	}
 	if exitCode != 0 {
 		t.Errorf("exitCode = %d, want 0", exitCode)
 	}
-	if err.Error() != "package.json script execution not implemented" {
-		t.Errorf("error = %q, want %q", err.Error(), "package.json script execution not implemented")
+	msg := err.Error()
+	for _, want := range []string{`"test"`, "not found", "package.json"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error = %q, want it to contain %q", msg, want)
+		}
 	}
 }

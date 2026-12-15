@@ -16,7 +16,7 @@ func ExecuteTask(ctx RunContext, task Task, args []string) (int, error) {
 	case SourceGradle:
 		return runGradleTask(ctx, task.Name, args)
 	case SourcePackageJSON:
-		return 0, errors.New("package.json script execution not implemented")
+		return executePackageScript(ctx, ctx.Dir, task.Name, args)
 	default:
 		return 0, fmt.Errorf("unsupported task source %q", task.Source)
 	}
