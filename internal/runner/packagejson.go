@@ -6,6 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+)
+
+type PackageManager string
+
+const (
+	PackageManagerBun PackageManager = "bun"
+	PackageManagerNPM PackageManager = "npm"
 )
 
 type packageJSON struct {
@@ -27,6 +35,86 @@ func readPackageJSON(path string) (packageJSON, error) {
 		return packageJSON{}, fmt.Errorf("parse %s: %w", path, err)
 	}
 	return pkg, nil
+}
+
+func regularFileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func FindNearestPackageJSON(start string) (string, error) {
+	abs, err := filepath.Abs(start)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Clean(abs)
+	for {
+		if regularFileExists(filepath.Join(dir, "package.json")) {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "", fmt.Errorf("no package.json found in %s or any parent directory", start)
+}
+
+func ListPackageDeps(start string) ([]string, error) {
+	dir, err := FindNearestPackageJSON(start)
+	if err != nil {
+		return []string{}, nil
+	}
+	pkg, err := readPackageJSON(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return nil, err
+	}
+	sections := []map[string]string{
+		pkg.Dependencies,
+		pkg.DevDependencies,
+		pkg.OptionalDependencies,
+		pkg.PeerDependencies,
+	}
+	seen := make(map[string]struct{})
+	deps := make([]string, 0)
+	for _, section := range sections {
+		for name := range section {
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			deps = append(deps, name)
+		}
+	}
+	sort.Strings(deps)
+	return deps, nil
+}
+
+func DetectPackageManager(packageDir string) PackageManager {
+	pkg, _ := readPackageJSON(filepath.Join(packageDir, "package.json"))
+	return detectPackageManager(packageDir, pkg)
+}
+
+func detectPackageManager(packageDir string, pkg packageJSON) PackageManager {
+	dir := packageDir
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = filepath.Clean(abs)
+	}
+	for {
+		if regularFileExists(filepath.Join(dir, "bun.lock")) || regularFileExists(filepath.Join(dir, "bun.lockb")) {
+			return PackageManagerBun
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	if strings.HasPrefix(pkg.PackageManager, "bun") {
+		return PackageManagerBun
+	}
+	return PackageManagerNPM
 }
 
 func listPackageJSONTasks(dir string) ([]Task, error) {
