@@ -94,6 +94,10 @@ func Run(invoked string, args []string, cwd string, env []string, stdin io.Reade
 		return 0
 	case "--list":
 		return runList(ctx)
+	case "--list-tasks":
+		return runListTasksHidden(ctx)
+	case "--list-deps":
+		return runListDepsHidden(ctx)
 	case "completions":
 		fmt.Fprintln(stderr, "r: not implemented")
 		return 1
@@ -131,6 +135,46 @@ func runList(ctx RunContext) int {
 	}
 	if len(tasks) == 0 && !m.HasGradle {
 		fmt.Fprintln(ctx.Stdout, "No tasks found.")
+	}
+	return 0
+}
+
+func runListTasksHidden(ctx RunContext) int {
+	m, err := FindResolutionDir(ctx.Dir)
+	if err != nil {
+		if errors.Is(err, ErrNoManifest) {
+			return 0
+		}
+		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		return 1
+	}
+	tasks, err := ListWinningTasks(ctx, m)
+	if err != nil {
+		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		return 1
+	}
+	sort.SliceStable(tasks, func(i, j int) bool {
+		return tasks[i].Name < tasks[j].Name
+	})
+	for _, task := range tasks {
+		display := task.Description
+		if display == "" {
+			display = string(task.Source)
+		}
+		fmt.Fprintf(ctx.Stdout, "%s\t%s\n", task.Name, display)
+	}
+	return 0
+}
+
+func runListDepsHidden(ctx RunContext) int {
+	deps, err := ListPackageDeps(ctx.Dir)
+	if err != nil {
+		fmt.Fprintf(ctx.Stderr, "r: %v\n", err)
+		return 1
+	}
+	sort.Strings(deps)
+	for _, dep := range deps {
+		fmt.Fprintln(ctx.Stdout, dep)
 	}
 	return 0
 }

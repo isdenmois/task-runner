@@ -748,6 +748,138 @@ func TestRunPackageAliasCLIRitPrintsSingleElapsedLine(t *testing.T) {
 	})
 }
 
+func TestRunListTasksHiddenPrintsNameAndDisplaySortedWithoutGradle(t *testing.T) {
+	binDir := t.TempDir()
+	writeFakeTaskForCLI(t, binDir)
+	writeFakeBinary(t, binDir, "just", `printf '%s\n' "$JUST_LIST_JSON"`)
+	manifestDir := t.TempDir()
+	writeTestFile(t, filepath.Join(manifestDir, "Taskfile.yml"), "version: '3'\n", 0o644)
+	writeTestFile(t, filepath.Join(manifestDir, "justfile"), "test:\n\t@true\n", 0o644)
+	writeTestFile(t, filepath.Join(manifestDir, "package.json"), `{"scripts":{"format":"fmt","test":"npm test"}}`, 0o644)
+	writeTestFile(t, filepath.Join(manifestDir, "gradlew"), "#!/bin/sh\n", 0o644)
+	nested := filepath.Join(manifestDir, "sub", "deep")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatalf("mkdir nested: %v", err)
+	}
+	env := fakeEnv(binDir,
+		`TASK_LIST_JSON={"tasks":[{"name":"test","desc":"Run tests","aliases":[]},{"name":"build","desc":"","aliases":[]}]}`,
+		`JUST_LIST_JSON={"recipes":{"lint":{"name":"lint","doc":"Lint code","private":false},"test":{"name":"test","doc":"Shadowed","private":false}},"aliases":{}}`,
+	)
+	want := "build\tTaskfile\n" +
+		"format\tpackage.json\n" +
+		"lint\tLint code\n" +
+		"test\tRun tests\n"
+
+	code, stdout, stderr := runInDir(t, "r", []string{"--list-tasks"}, nested, env, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestRunListTasksHiddenNoManifestExitsZeroSilently(t *testing.T) {
+	code, stdout, stderr := runInDir(t, "r", []string{"--list-tasks"}, t.TempDir(), nil, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestRunListTasksHiddenSkipsGradleOnlyDir(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "gradlew"), "#!/bin/sh\n", 0o644)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"--list-tasks"}, dir, nil, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestRunListTasksHiddenListerErrorPrefixesR(t *testing.T) {
+	binDir := t.TempDir()
+	writeFakeBinary(t, binDir, "task", "printf 'bad taskfile\\n' >&2\nexit 2\n")
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "Taskfile.yml"), "version: '3'\n", 0o644)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"--list-tasks"}, dir, fakeEnv(binDir), "")
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if stderr != "r: task --list-all --json failed (exit 2): bad taskfile\n" {
+		t.Errorf("stderr = %q, want lister error prefixed with r:", stderr)
+	}
+}
+
+func TestRunListDepsHiddenPrintsSortedUniqueDeps(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "package.json"), `{
+		"dependencies": {"zod": "1", "react": "1"},
+		"devDependencies": {"typescript": "1", "react": "1"},
+		"optionalDependencies": {"fsevents": "1"},
+		"peerDependencies": {"react-dom": "1"}
+	}`, 0o644)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"--list-deps"}, dir, nil, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	want := "fsevents\nreact\nreact-dom\ntypescript\nzod\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestRunListDepsHiddenNoPackageJSONExitsZeroSilently(t *testing.T) {
+	code, stdout, stderr := runInDir(t, "r", []string{"--list-deps"}, t.TempDir(), nil, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestRunListDepsHiddenMalformedPackageJSONErrors(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "package.json"), "{broken", 0o644)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"--list-deps"}, dir, nil, "")
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if !strings.HasPrefix(stderr, "r: ") || !strings.Contains(stderr, "parse") || !strings.Contains(stderr, "package.json") {
+		t.Errorf("stderr = %q, want parse error with r: prefix", stderr)
+	}
+}
+
 func TestRunPackageAliasCLIForwardsFlagsLikeHelpUntouched(t *testing.T) {
 	tests := []struct {
 		invoked string
