@@ -157,7 +157,10 @@ func runListTasksHidden(ctx RunContext) int {
 		return tasks[i].Name < tasks[j].Name
 	})
 	for _, task := range tasks {
-		display := task.Description
+		display := task.Preview
+		if display == "" {
+			display = task.Description
+		}
 		if display == "" {
 			display = string(task.Source)
 		}

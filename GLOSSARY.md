@@ -32,6 +32,10 @@ _Avoid_: pre/post task
 The in-memory replacement of `npm run` and `bun run` commands inside a **Script** body with direct `r` invocations before execution.
 _Avoid_: transpile, patch
 
+**Command preview**:
+The single-line, rewritten **Script** body shown beside a **Script** name in fish completions, so the command is visible before it runs.
+_Avoid_: description
+
 **Package manager**:
 The tool selected for a **Package operation**: bun for a bun project, otherwise npm.
 _Avoid_: installer, PM

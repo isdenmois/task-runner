@@ -68,7 +68,7 @@ func TestListWinningTasksDeduplicatesShadowsAndSorts(t *testing.T) {
 	want := []Task{
 		{Name: "build", Description: "task build", Source: SourceTaskfile},
 		{Name: "clean", Description: "task clean", Source: SourceTaskfile},
-		{Name: "lint", Source: SourcePackageJSON},
+		{Name: "lint", Source: SourcePackageJSON, Preview: "pkg lint"},
 		{Name: "test", Description: "just test", Source: SourceJustfile},
 	}
 	if !reflect.DeepEqual(tasks, want) {
@@ -86,7 +86,7 @@ func TestResolveTaskPrioritizesAndFallsBackPerTask(t *testing.T) {
 		{"build", Task{Name: "build", Description: "task build", Source: SourceTaskfile}},
 		{"clean", Task{Name: "clean", Description: "task clean", Source: SourceTaskfile}},
 		{"test", Task{Name: "test", Description: "just test", Source: SourceJustfile}},
-		{"lint", Task{Name: "lint", Source: SourcePackageJSON}},
+		{"lint", Task{Name: "lint", Source: SourcePackageJSON, Preview: "pkg lint"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -197,7 +197,7 @@ func TestResolveTaskGradleFallbackOnlyAfterNonGradleMiss(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveTask(build) error: %v", err)
 	}
-	wantPackage := Task{Name: "build", Source: SourcePackageJSON}
+	wantPackage := Task{Name: "build", Source: SourcePackageJSON, Preview: "echo build"}
 	if got != wantPackage {
 		t.Errorf("ResolveTask(build) = %#v, want %#v", got, wantPackage)
 	}
@@ -272,7 +272,7 @@ func TestResolveTaskUsesManifestDirectoryPackageJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListWinningTasks error: %v", err)
 	}
-	wantTasks := []Task{{Name: "right", Source: SourcePackageJSON}}
+	wantTasks := []Task{{Name: "right", Source: SourcePackageJSON, Preview: "echo right"}}
 	if !reflect.DeepEqual(tasks, wantTasks) {
 		t.Errorf("tasks = %#v, want %#v", tasks, wantTasks)
 	}

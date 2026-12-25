@@ -853,7 +853,7 @@ func TestRunListTasksHiddenPrintsNameAndDisplaySortedWithoutGradle(t *testing.T)
 		`JUST_LIST_JSON={"recipes":{"lint":{"name":"lint","doc":"Lint code","private":false},"test":{"name":"test","doc":"Shadowed","private":false}},"aliases":{}}`,
 	)
 	want := "build\tTaskfile\n" +
-		"format\tpackage.json\n" +
+		"format\tfmt\n" +
 		"lint\tLint code\n" +
 		"test\tRun tests\n"
 
@@ -861,6 +861,25 @@ func TestRunListTasksHiddenPrintsNameAndDisplaySortedWithoutGradle(t *testing.T)
 	if code != 0 {
 		t.Errorf("exit code = %d, want 0", code)
 	}
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestRunListTasksHiddenShowsPackageScriptPreview(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "package.json"), `{"scripts":{"build":"npm run clean -- --verbose &&\n echo built","empty":"","dev":"vite"}}`, 0o644)
+
+	code, stdout, stderr := runInDir(t, "r", []string{"--list-tasks"}, dir, nil, "")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	want := "build\tr clean --verbose && echo built\n" +
+		"dev\tvite\n" +
+		"empty\tpackage.json\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}

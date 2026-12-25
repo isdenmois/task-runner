@@ -127,9 +127,9 @@ r: postbuild: echo post
 
 Completion files are installed for `r` and all aliases.
 
-- `r`, `rr`, `rt`, and `rb` complete task names from Taskfile, justfile, and `package.json` in the resolution directory.
+- `r`, `rr`, `rt`, and `rb` complete task names from Taskfile, justfile, and `package.json` in the resolution directory. For `package.json` scripts, the completion shows the script's command as a preview — the rewritten body that `r` would execute, collapsed to a single line.
 - `ru` completes dependency names from the nearest `package.json`.
-- `r` also completes `--help`, `--list`, `--version`, and `completions` (`completions` completes `fish`).
+- `r` also completes `--help`, `--list`, and `--version`.
 
 Completions are generated dynamically via hidden `r --list-tasks` and `r --list-deps` helpers. To print them without installing:
 

@@ -45,7 +45,7 @@ func TestFishCompletionScriptPerCommand(t *testing.T) {
 		}
 		assertRegistersOnly(t, script, "r")
 		for _, want := range []string{
-			"--list-tasks", "--help", "--list", "--version", "completions", "fish",
+			"--list-tasks", "--help", "--list", "--version",
 			"test (count (commandline -opc)) -eq 1",
 			"__fish_seen_subcommand_from completions",
 		} {
@@ -55,6 +55,9 @@ func TestFishCompletionScriptPerCommand(t *testing.T) {
 		}
 		if strings.Contains(script, "--list-deps") {
 			t.Errorf("r script mentions --list-deps:\n%s", script)
+		}
+		if strings.Contains(script, "'--help --list --version completions'") {
+			t.Errorf("r script should omit the built-in completions candidate:\n%s", script)
 		}
 	})
 
@@ -177,7 +180,7 @@ func writeFakeRForCompletions(t *testing.T) string {
 	t.Helper()
 	binDir := t.TempDir()
 	writeFakeBinary(t, binDir, "r", `if [ "$1" = "--list-tasks" ]; then
-printf 'test\tRun tests\nbuild\n'
+printf 'test\tRun tests\nbuild\techo b\n'
 exit 0
 fi
 if [ "$1" = "--list-deps" ]; then
@@ -305,13 +308,16 @@ func checkCompletionOutput(t *testing.T, cmd, output string) {
 	t.Helper()
 	switch cmd {
 	case "r":
-		for _, want := range []string{"test\tRun tests", "build", "--help", "--list", "--version", "completions"} {
+		for _, want := range []string{"test\tRun tests", "build\techo b", "--help", "--list", "--version"} {
 			if !strings.Contains(output, want) {
 				t.Errorf("r completion output = %q, want %q", output, want)
 			}
 		}
+		if strings.Contains(output, "completions") {
+			t.Errorf("r completion output = %q, must not offer %q", output, "completions")
+		}
 	case "rr", "rt", "rb":
-		for _, want := range []string{"test\tRun tests", "build"} {
+		for _, want := range []string{"test\tRun tests", "build\techo b"} {
 			if !strings.Contains(output, want) {
 				t.Errorf("%s completion output = %q, want %q", cmd, output, want)
 			}

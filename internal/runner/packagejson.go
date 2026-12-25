@@ -123,11 +123,19 @@ func listPackageJSONTasks(dir string) ([]Task, error) {
 		return nil, err
 	}
 	tasks := make([]Task, 0, len(pkg.Scripts))
-	for name := range pkg.Scripts {
-		tasks = append(tasks, Task{Name: name, Source: SourcePackageJSON})
+	for name, body := range pkg.Scripts {
+		tasks = append(tasks, Task{Name: name, Source: SourcePackageJSON, Preview: commandPreview(body)})
 	}
 	sort.SliceStable(tasks, func(i, j int) bool {
 		return tasks[i].Name < tasks[j].Name
 	})
 	return tasks, nil
+}
+
+// commandPreview renders a script body as a single-line completion
+// preview: the same rewrite execution performs, with every run of
+// whitespace collapsed so the result fits one name<TAB>description
+// line for fish.
+func commandPreview(body string) string {
+	return strings.Join(strings.Fields(RewriteScriptBody(body)), " ")
 }

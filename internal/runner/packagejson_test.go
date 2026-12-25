@@ -33,10 +33,34 @@ func TestListPackageJSONTasksSorted(t *testing.T) {
 		t.Fatalf("listPackageJSONTasks error: %v", err)
 	}
 	want := []Task{
-		{Name: "build", Source: SourcePackageJSON},
-		{Name: "dev", Source: SourcePackageJSON},
-		{Name: "prebuild", Source: SourcePackageJSON},
-		{Name: "test", Source: SourcePackageJSON},
+		{Name: "build", Source: SourcePackageJSON, Preview: "echo b"},
+		{Name: "dev", Source: SourcePackageJSON, Preview: "echo d"},
+		{Name: "prebuild", Source: SourcePackageJSON, Preview: "echo pre"},
+		{Name: "test", Source: SourcePackageJSON, Preview: "echo t"},
+	}
+	if !reflect.DeepEqual(tasks, want) {
+		t.Errorf("tasks = %#v, want %#v", tasks, want)
+	}
+}
+
+func TestListPackageJSONTasksPreviewIsRewrittenSingleLineCommand(t *testing.T) {
+	dir := t.TempDir()
+	writePackageJSON(t, dir, `{
+		"scripts": {
+			"build": "npm run clean -- --verbose &&\n\techo\tbuilt",
+			"empty": "",
+			"dev": "vite"
+		}
+	}`)
+
+	tasks, err := listPackageJSONTasks(dir)
+	if err != nil {
+		t.Fatalf("listPackageJSONTasks error: %v", err)
+	}
+	want := []Task{
+		{Name: "build", Source: SourcePackageJSON, Preview: "r clean --verbose && echo built"},
+		{Name: "dev", Source: SourcePackageJSON, Preview: "vite"},
+		{Name: "empty", Source: SourcePackageJSON},
 	}
 	if !reflect.DeepEqual(tasks, want) {
 		t.Errorf("tasks = %#v, want %#v", tasks, want)

@@ -32,7 +32,7 @@ func fishCommandCompletionScript(command string) (string, error) {
 end
 
 complete -c r -f -n 'test (count (commandline -opc)) -eq 1' -a '(__fish_r_list_tasks)'
-complete -c r -f -n 'test (count (commandline -opc)) -eq 1' -a '--help --list --version completions'
+complete -c r -f -n 'test (count (commandline -opc)) -eq 1' -a '--help --list --version'
 complete -c r -f -n '__fish_seen_subcommand_from completions' -a 'fish'
 `, nil
 	case "rr", "rt", "rb":

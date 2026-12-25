@@ -45,7 +45,7 @@ task install
 - **Package aliases**: use the nearest `package.json` directory (ignoring Taskfile/justfile boundaries). Bun when `bun.lock`/`bun.lockb` exists walking up or `packageManager` starts with `bun`; otherwise npm. Forward args/flags verbatim. `rit` does runtime add, then `npm view @types/<pkg> version`, then dev add with the original flags; 404/E404/Not Found skips with a notice, other view errors abort.
 - **Task aliases**: `rr` tries `start`, `dev`, `run` (name order outer) through `ResolveTaskWithoutGradle`; non-not-found errors abort; if none exist and `./gradlew` is present, run `./gradlew run`. `rt`/`rb` use normal resolution.
 - **Elapsed line**: exactly one stderr line per executed task/package operation (`finished` or `failed (exit N)`), using the invoked alias name. Config/usage/resolution errors print `<invoked>: <error>` and no elapsed line.
-- **Completions**: scripts are self-contained per command with unique helper names so the combined script has no collisions. `ri`/`rid`/`rit` disable file completion and offer nothing. Gradle tasks are never listed or completed.
+- **Completions**: scripts are self-contained per command with unique helper names so the combined script has no collisions. `ri`/`rid`/`rit` disable file completion and offer nothing. Gradle tasks are never listed or completed. Package.json scripts carry a `Preview` (the rewritten script body, whitespace collapsed to one line) shown as the `--list-tasks` description; other sources use `Description`, then the source name. `Preview` must not leak into `r --list`.
 
 ## Testing rules
 

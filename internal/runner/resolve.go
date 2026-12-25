@@ -11,6 +11,10 @@ type Task struct {
 	Name        string
 	Description string
 	Source      SourceKind
+	// Preview is the single-line command preview shown in fish
+	// completions. Only package.json scripts set it, to the
+	// rewritten script body; other sources leave it empty.
+	Preview string
 }
 
 type TaskNotFoundError struct {
